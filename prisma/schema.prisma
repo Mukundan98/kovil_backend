@@ -1,0 +1,371 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+enum ReceiptSequenceMode {
+  YEARLY
+  CONTINUOUS
+}
+
+enum TempleRole {
+  SUPER_ADMIN
+  TREASURER
+  SECRETARY
+  PRESIDENT
+  VIEWER
+}
+
+enum SignatoryRole {
+  PRESIDENT
+  SECRETARY
+  TREASURER
+}
+
+enum PaymentMethod {
+  CASH
+  BANK_TRANSFER
+  CHEQUE
+  OTHER
+}
+
+enum PaymentStatus {
+  PENDING
+  PAID
+  REFUNDED
+}
+
+enum DocumentStatus {
+  DRAFT
+  ISSUED
+  VOID
+}
+
+enum StockMovementType {
+  RECEIVED
+  USED
+  ADJUSTMENT_IN
+  ADJUSTMENT_OUT
+}
+
+enum LowStockAlertStatus {
+  ACTIVE
+  ACKNOWLEDGED
+  RESOLVED
+}
+
+model Temple {
+  id                        String              @id @default(cuid())
+  name                      String
+  tamilName                 String?
+  address                   String              @db.Text
+  phone                     String?
+  email                     String?
+  logoFileKey               String?
+  currencyCode              String              @default("LKR")
+  timeZone                  String              @default("Asia/Colombo")
+  receiptPrefix             String              @default("KVL")
+  receiptSequenceMode       ReceiptSequenceMode @default(YEARLY)
+  requirePresidentSignature Boolean             @default(true)
+  requireSecretarySignature Boolean             @default(true)
+  requireTreasurerSignature Boolean             @default(true)
+  footerMessage             String?             @db.Text
+  createdAt                 DateTime            @default(now())
+  updatedAt                 DateTime            @updatedAt
+
+  memberships        TempleMembership[]
+  rolePermissions    TempleRolePermission[]
+  receiptCategories  ReceiptCategory[]
+  receiptSequences   ReceiptSequence[]
+  receipts           Receipt[]
+  signatories        Signatory[]
+  stockItems         StockItem[]
+  stockMovements     StockMovement[]
+  lowStockAlerts     LowStockAlert[]
+  auditLogs          AuditLog[]
+}
+
+model User {
+  id           String   @id @default(cuid())
+  name         String
+  email        String   @unique
+  passwordHash String
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  memberships             TempleMembership[]
+  createdReceipts         Receipt[]                @relation("ReceiptCreatedBy")
+  issuedReceipts          Receipt[]                @relation("ReceiptIssuedBy")
+  voidedReceipts          Receipt[]                @relation("ReceiptVoidedBy")
+  paymentUpdatedReceipts  Receipt[]                @relation("ReceiptPaymentUpdatedBy")
+  createdSignatories      Signatory[]              @relation("SignatoryCreatedBy")
+  uploadedSignatures      SignatorySignatureVersion[] @relation("SignatureUploadedBy")
+  stockMovements          StockMovement[]          @relation("StockMovementCreatedBy")
+  alertRecipients         LowStockAlertRecipient[]
+  auditLogs               AuditLog[]               @relation("AuditActor")
+}
+
+model TempleMembership {
+  id        String     @id @default(cuid())
+  templeId  String
+  userId    String
+  role      TempleRole
+  isActive  Boolean    @default(true)
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+
+  temple Temple @relation(fields: [templeId], references: [id], onDelete: Restrict)
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([templeId, userId, role])
+  @@index([userId, isActive])
+  @@index([templeId, role, isActive])
+}
+
+model TempleRolePermission {
+  id         String     @id @default(cuid())
+  templeId   String
+  role       TempleRole
+  permission String
+  enabled    Boolean    @default(true)
+  createdAt  DateTime   @default(now())
+  updatedAt  DateTime   @updatedAt
+
+  temple Temple @relation(fields: [templeId], references: [id], onDelete: Cascade)
+
+  @@unique([templeId, role, permission])
+  @@index([templeId, role])
+}
+
+model ReceiptCategory {
+  id          String   @id @default(cuid())
+  templeId    String
+  name        String
+  tamilName   String?
+  description String?  @db.Text
+  isActive    Boolean  @default(true)
+  sortOrder   Int      @default(0)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  temple   Temple    @relation(fields: [templeId], references: [id], onDelete: Restrict)
+  receipts Receipt[]
+
+  @@unique([templeId, name])
+  @@index([templeId, isActive, sortOrder])
+}
+
+model ReceiptSequence {
+  id        String   @id @default(cuid())
+  templeId  String
+  scopeKey  String
+  lastValue Int      @default(0)
+  updatedAt DateTime @updatedAt
+
+  temple Temple @relation(fields: [templeId], references: [id], onDelete: Cascade)
+
+  @@unique([templeId, scopeKey])
+}
+
+model Receipt {
+  id                           String         @id @default(cuid())
+  templeId                     String
+  receiptNumber                String?
+  donorName                    String
+  donorContact                 String?
+  amount                       Decimal        @db.Decimal(14, 2)
+  currencyCode                 String         @default("LKR")
+  paymentDate                  DateTime
+  purpose                      String         @db.Text
+  categoryId                   String
+  paymentMethod                PaymentMethod
+  paymentReference             String?
+  notes                        String?        @db.Text
+  paymentStatus                PaymentStatus  @default(PENDING)
+  paymentStatusUpdatedAt       DateTime?
+  paymentStatusUpdatedByUserId String?
+  documentStatus               DocumentStatus @default(DRAFT)
+  issuedAt                     DateTime?
+  issuedByUserId               String?
+  voidedAt                     DateTime?
+  voidedByUserId               String?
+  voidReason                   String?        @db.Text
+  pdfFileKey                   String?
+  pdfVersion                   Int            @default(0)
+  pdfGeneratedAt               DateTime?
+  selectedPresidentSignatoryId String?
+  selectedSecretarySignatoryId String?
+  selectedTreasurerSignatoryId String?
+  createdByUserId              String
+  createdAt                    DateTime       @default(now())
+  updatedAt                    DateTime       @updatedAt
+
+  temple                 Temple                    @relation(fields: [templeId], references: [id], onDelete: Restrict)
+  category               ReceiptCategory           @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  createdBy              User                      @relation("ReceiptCreatedBy", fields: [createdByUserId], references: [id], onDelete: Restrict)
+  issuedBy               User?                     @relation("ReceiptIssuedBy", fields: [issuedByUserId], references: [id], onDelete: Restrict)
+  voidedBy               User?                     @relation("ReceiptVoidedBy", fields: [voidedByUserId], references: [id], onDelete: Restrict)
+  paymentStatusUpdatedBy User?                     @relation("ReceiptPaymentUpdatedBy", fields: [paymentStatusUpdatedByUserId], references: [id], onDelete: Restrict)
+  signatorySnapshots     ReceiptSignatorySnapshot[]
+
+  @@unique([templeId, receiptNumber])
+  @@index([templeId, documentStatus, paymentDate])
+  @@index([templeId, paymentStatus])
+  @@index([templeId, categoryId])
+  @@index([templeId, createdAt])
+}
+
+model Signatory {
+  id              String        @id @default(cuid())
+  templeId        String
+  officerName     String
+  role            SignatoryRole
+  isActive        Boolean       @default(true)
+  effectiveFrom   DateTime
+  effectiveTo     DateTime?
+  createdByUserId String
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+
+  temple            Temple                      @relation(fields: [templeId], references: [id], onDelete: Restrict)
+  createdBy         User                        @relation("SignatoryCreatedBy", fields: [createdByUserId], references: [id], onDelete: Restrict)
+  signatureVersions SignatorySignatureVersion[]
+  receiptSnapshots  ReceiptSignatorySnapshot[]
+
+  @@index([templeId, role, isActive])
+}
+
+model SignatorySignatureVersion {
+  id               String    @id @default(cuid())
+  signatoryId      String
+  fileKey          String
+  mimeType         String    @default("image/png")
+  versionNumber    Int
+  effectiveFrom    DateTime
+  effectiveTo      DateTime?
+  uploadedByUserId String
+  createdAt        DateTime  @default(now())
+
+  signatory        Signatory                  @relation(fields: [signatoryId], references: [id], onDelete: Restrict)
+  uploadedBy       User                       @relation("SignatureUploadedBy", fields: [uploadedByUserId], references: [id], onDelete: Restrict)
+  receiptSnapshots ReceiptSignatorySnapshot[]
+
+  @@unique([signatoryId, versionNumber])
+  @@index([signatoryId, createdAt])
+}
+
+model ReceiptSignatorySnapshot {
+  id                       String        @id @default(cuid())
+  receiptId                String
+  role                     SignatoryRole
+  signatoryId              String?
+  officerNameSnapshot      String
+  signatureVersionId       String?
+  signatureFileKeySnapshot String
+  snapshotCreatedAt        DateTime      @default(now())
+
+  receipt          Receipt                    @relation(fields: [receiptId], references: [id], onDelete: Restrict)
+  signatory        Signatory?                 @relation(fields: [signatoryId], references: [id], onDelete: SetNull)
+  signatureVersion SignatorySignatureVersion? @relation(fields: [signatureVersionId], references: [id], onDelete: SetNull)
+
+  @@unique([receiptId, role])
+}
+
+model StockItem {
+  id              String   @id @default(cuid())
+  templeId        String
+  name            String
+  tamilName       String?
+  category        String
+  unit            String
+  currentQuantity Decimal  @default(0) @db.Decimal(14, 3)
+  minimumQuantity Decimal  @default(0) @db.Decimal(14, 3)
+  description     String?  @db.Text
+  isActive        Boolean  @default(true)
+  version         Int      @default(0)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  temple    Temple          @relation(fields: [templeId], references: [id], onDelete: Restrict)
+  movements StockMovement[]
+  alerts    LowStockAlert[]
+
+  @@unique([templeId, name])
+  @@index([templeId, isActive])
+}
+
+model StockMovement {
+  id              String            @id @default(cuid())
+  templeId        String
+  stockItemId     String
+  movementType    StockMovementType
+  quantity        Decimal           @db.Decimal(14, 3)
+  movementDate    DateTime
+  reason          String?           @db.Text
+  reference       String?
+  createdByUserId String
+  createdAt       DateTime          @default(now())
+
+  temple    Temple    @relation(fields: [templeId], references: [id], onDelete: Restrict)
+  stockItem StockItem @relation(fields: [stockItemId], references: [id], onDelete: Restrict)
+  createdBy User      @relation("StockMovementCreatedBy", fields: [createdByUserId], references: [id], onDelete: Restrict)
+
+  @@index([templeId, stockItemId, movementDate])
+  @@index([templeId, movementType, movementDate])
+}
+
+model LowStockAlert {
+  id                     String              @id @default(cuid())
+  templeId               String
+  stockItemId            String
+  status                 LowStockAlertStatus @default(ACTIVE)
+  currentQuantityAtAlert Decimal             @db.Decimal(14, 3)
+  minimumQuantityAtAlert Decimal             @db.Decimal(14, 3)
+  createdAt              DateTime            @default(now())
+  resolvedAt             DateTime?
+
+  temple     Temple                   @relation(fields: [templeId], references: [id], onDelete: Restrict)
+  stockItem  StockItem                @relation(fields: [stockItemId], references: [id], onDelete: Restrict)
+  recipients LowStockAlertRecipient[]
+
+  @@index([templeId, status, createdAt])
+  @@index([stockItemId, status])
+}
+
+model LowStockAlertRecipient {
+  id             String    @id @default(cuid())
+  alertId        String
+  userId         String
+  acknowledgedAt DateTime?
+
+  alert LowStockAlert @relation(fields: [alertId], references: [id], onDelete: Cascade)
+  user  User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([alertId, userId])
+  @@index([userId, acknowledgedAt])
+}
+
+model AuditLog {
+  id          String   @id @default(cuid())
+  templeId    String
+  actorUserId String?
+  action      String
+  entityType  String
+  entityId    String
+  beforeData  Json?
+  afterData   Json?
+  ipAddress   String?
+  createdAt   DateTime @default(now())
+
+  temple Temple @relation(fields: [templeId], references: [id], onDelete: Restrict)
+  actor  User?  @relation("AuditActor", fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([templeId, createdAt])
+  @@index([templeId, entityType, entityId])
+  @@index([templeId, action])
+}
